@@ -15,6 +15,8 @@ def main(page: ft.Page):
     global notes
     current_note=1
     last_key=0
+    visible_notes = list(notes.keys())
+    page.window.width=1400
 
     def update_word_count():
         words_text.value = "Word count: "+str(len(notepad.value.split()))
@@ -43,9 +45,12 @@ def main(page: ft.Page):
 
     def change_note(e):
         nonlocal current_note
+
         selected = e.control.selected_index
-        current_note=selected
-        load_note(selected)
+        current_note = visible_notes[selected]
+
+        notepad.value = notes[current_note]
+        page.update()
 
     nav_rail = ft.NavigationRail(
         bgcolor="#FFFFFF",
@@ -85,6 +90,30 @@ def main(page: ft.Page):
                 )
             )
         last_key=len(notes)-1
+        page.update()
+
+    def search_notes(e):
+        query = search_field.value.lower().strip()
+
+        visible_notes.clear()
+        nav_rail.destinations.clear()
+
+        for title, text in notes.items():
+            if query in title.lower() or query in text.lower():
+                visible_notes.append(title)
+
+                preview = text[:15] + (
+                    "..." if len(text) > 15 else ""
+                )
+
+                nav_rail.destinations.append(
+                    ft.NavigationRailDestination(
+                        icon=ft.Icons.NOTE,
+                        label=preview,
+                    )
+                )
+
+        nav_rail.selected_index = None
         page.update()
 
     def write_json():
@@ -140,6 +169,17 @@ def main(page: ft.Page):
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
                          on_click=del_note)
     words_text = ft.Text("Word count: ", font_family="Arial",size=25,weight=ft.FontWeight.BOLD)
+    search_field = ft.TextField(
+        hint_text="Search notes",
+        bgcolor="#F8FAFC",
+        min_lines=1,
+        max_lines=1,
+        text_style=ft.TextStyle(
+            color="#1E293B",
+            size=15
+        ),
+        on_change=search_notes,
+    )
 
     page.add(
         ft.Row(
@@ -149,7 +189,7 @@ def main(page: ft.Page):
                 ft.Column(
                     [
                         ft.Container(
-                            content=ft.Row([save_btn,new_note,remove_note, words_text]),
+                            content=ft.Row([save_btn,new_note,remove_note,words_text,search_field]),
                             padding=10
                         ),
                         content
