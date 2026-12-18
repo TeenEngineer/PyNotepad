@@ -1,5 +1,5 @@
 import flet as ft
-import json, os
+import json, os, asyncio
 
 if not os.path.exists("notes.json"):
     with open("notes.json", "w", encoding="utf-8") as file:
@@ -11,20 +11,21 @@ with open("notes.json", "r", encoding="utf-8") as file:
     except json.JSONDecodeError:
         notes = {}
 
+font_size = 16
+
 def main(page: ft.Page):
     global notes
-    current_note=1
+    current_note = next(iter(notes), None)
     last_key=0
     visible_notes = list(notes.keys())
-    page.window.width=1400
 
     def update_word_count():
-        words_text.value = "Word count: "+str(len(notepad.value.split()))
+        words_text.value = "Word count: "+str(len(notepad.value.split())) + " Character count: " + str(len(notepad.value)) + " Lines: "+str(len(notepad.value.splitlines()))
         page.update()
 
     notepad = ft.TextField(
         bgcolor="#F8FAFC",
-        border=ft.InputBorder.NONE,
+        border=ft.NoInputBorder(),
         expand=True,
         multiline=True,
         min_lines=30,
@@ -49,7 +50,7 @@ def main(page: ft.Page):
         selected = e.control.selected_index
         current_note = visible_notes[selected]
 
-        notepad.value = notes[current_note]
+        notepad.value = notes[current_note]["content"]
         page.update()
 
     nav_rail = ft.NavigationRail(
@@ -78,18 +79,19 @@ def main(page: ft.Page):
     )
 
     def update_rail():
-        nonlocal last_key
+        visible_notes.clear()
         nav_rail.destinations.clear()
-        for title, text in notes.items():
-            preview = text[:15] + ("..." if len(text) > 15 else "")
+
+        for key, data in notes.items():
+            visible_notes.append(key)
 
             nav_rail.destinations.append(
                 ft.NavigationRailDestination(
                     icon=ft.Icons.NOTE,
-                    label=preview,
+                    label=data["title"]
                 )
             )
-        last_key=len(notes)-1
+
         page.update()
 
     def search_notes(e):
@@ -98,22 +100,51 @@ def main(page: ft.Page):
         visible_notes.clear()
         nav_rail.destinations.clear()
 
-        for title, text in notes.items():
-            if query in title.lower() or query in text.lower():
-                visible_notes.append(title)
+        for key, data in notes.items():
 
-                preview = text[:15] + (
-                    "..." if len(text) > 15 else ""
+            title = data["title"]
+            content = data["content"]
+
+            if query in title.lower() or query in content.lower():
+                visible_notes.append(key)
+
+                preview = content[:15] + (
+                    "..." if len(content) > 15 else ""
                 )
 
                 nav_rail.destinations.append(
                     ft.NavigationRailDestination(
                         icon=ft.Icons.NOTE,
-                        label=preview,
+                        label=title,
                     )
                 )
 
         nav_rail.selected_index = None
+        page.update()
+
+    def change_font_size(e):
+        global font_size
+        font_size = int(e.control.value)
+
+        notepad.text_style = ft.TextStyle(
+            size=font_size
+        )
+        title_field.text_style = ft.TextStyle(
+            size=font_size
+        )
+        search_field.text_style = ft.TextStyle(
+            size=font_size
+        )
+
+        for btn in [save_btn, new_note, remove_note]:
+            btn.style = ft.ButtonStyle(
+                text_style=ft.TextStyle(
+                    size=font_size,
+                    font_family="Arial",
+                    weight=ft.FontWeight.BOLD,
+                )
+            )
+
         page.update()
 
     def write_json():
@@ -126,16 +157,22 @@ def main(page: ft.Page):
         notes = {str(i): value for i, value in enumerate(notes.values())}
 
     def load_note(index):
-        title = list(notes.keys())[index]
-        notepad.value = notes[title]
+        title = visible_notes[index]
+
+        title_field.value = notes[title]["title"]
+        notepad.value = notes[title]["content"]
+
         update_word_count()
         page.update()
 
     def save_note(index):
-        global file
-        notes[str(index)]=notepad.value
+        notes[index]["title"] = title_field.value or "Untitled"
+        notes[index]["content"] = notepad.value or ""
+
         write_json()
         update_rail()
+
+        page.run_task(show_saved)
 
     def add_note(e):
         notes.update({str(last_key+1): ''})
@@ -143,8 +180,26 @@ def main(page: ft.Page):
 
     def del_note(e):
         nonlocal current_note
-        if not notes:
+
+        if current_note not in notes:
             return
+
+        notes.pop(current_note)
+
+        write_json()
+        update_rail()
+
+        if notes:
+            current_note = next(iter(notes))
+            nav_rail.selected_index = 0
+            load_note(0)
+        else:
+            current_note = None
+            nav_rail.selected_index = None
+            notepad.value = ""
+            update_word_count()
+
+        page.update()
 
         notes.pop(str(current_note), None)
         update_dict_indexes()
@@ -161,6 +216,21 @@ def main(page: ft.Page):
             notepad.value = ""
             page.update()
 
+    def on_keyboard(e: ft.KeyboardEvent):
+        if e.ctrl and e.key.lower()=="s":
+            save_note(current_note)
+
+    page.on_keyboard_event = on_keyboard
+
+    async def show_saved():
+        saved_text.visible = True
+        page.update()
+
+        await asyncio.sleep(2)
+
+        saved_text.visible=False
+        page.update()
+
     save_btn = ft.Button("Save",icon= ft.Icons.SAVE,style=ft.ButtonStyle(text_style=ft.TextStyle(size=20,font_family="Arial",weight=ft.FontWeight.BOLD)), on_click=lambda e: save_note(current_note))
     new_note = ft.Button("New note", icon=ft.Icons.NOTE_ADD, style=ft.ButtonStyle(
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
@@ -169,6 +239,17 @@ def main(page: ft.Page):
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
                          on_click=del_note)
     words_text = ft.Text("Word count: ", font_family="Arial",size=25,weight=ft.FontWeight.BOLD)
+    title_field = ft.TextField(
+        hint_text="Title",
+        bgcolor="#F8FAFC",
+        min_lines=1,
+        max_lines=1,
+        text_style=ft.TextStyle(
+            color="#1E293B",
+            size=15
+        ),
+        on_change=search_notes,
+    )
     search_field = ft.TextField(
         hint_text="Search notes",
         bgcolor="#F8FAFC",
@@ -180,6 +261,22 @@ def main(page: ft.Page):
         ),
         on_change=search_notes,
     )
+    saved_text=ft.Text(
+        "Saved!",
+        font_family="Arial",
+        size=25,
+        weight=ft.FontWeight.BOLD,
+        visible=False
+    )
+
+    font_slider = ft.Slider(
+        min=8,
+        max=32,
+        divisions=12,
+        value=16,
+        label="{value}",
+        on_change=change_font_size,
+    )
 
     page.add(
         ft.Row(
@@ -189,13 +286,17 @@ def main(page: ft.Page):
                 ft.Column(
                     [
                         ft.Container(
-                            content=ft.Row([save_btn,new_note,remove_note,words_text,search_field]),
+                            content=ft.Row([save_btn,new_note,remove_note,search_field,font_slider]),
                             padding=10
                         ),
-                        content
+                        title_field,
+                        content,
+                        words_text,
+                        saved_text,
                     ],
                     spacing=5,
-                    expand=True
+                    expand=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.START
                 )
             ],
             expand=True,
