@@ -11,8 +11,6 @@ with open("notes.json", "r", encoding="utf-8") as file:
     except json.JSONDecodeError:
         notes = {}
 
-font_size = 16
-
 def main(page: ft.Page):
     global notes
     current_note = next(iter(notes), None)
@@ -44,13 +42,32 @@ def main(page: ft.Page):
         bgcolor="#F8FAFC",
     )
 
+    def apply_text_style(family, size):
+        notepad.text_style = ft.TextStyle(
+            font_family=family,
+            size=size,
+            color="#1E293B"
+        )
+
+        page.update()
+
     def change_note(e):
         nonlocal current_note
 
         selected = e.control.selected_index
         current_note = visible_notes[selected]
 
+        data = notes[current_note]
+
+        title_field.value = notes[current_note]["title"]
         notepad.value = notes[current_note]["content"]
+        apply_text_style(
+            data.get("font", "Arial"),
+            int(data.get("font_size", 16))
+        )
+
+        choose_font.value = data.get("font", "Arial").lower()
+        font_slider.value = data.get("font_size", 16)
         page.update()
 
     nav_rail = ft.NavigationRail(
@@ -123,44 +140,28 @@ def main(page: ft.Page):
         page.update()
 
     def change_font_size(e):
-        global font_size
-        font_size = int(e.control.value)
+        apply_text_style(notepad.text_style.font_family,e.control.value)
 
-        notepad.text_style = ft.TextStyle(
-            size=font_size
-        )
-        title_field.text_style = ft.TextStyle(
-            size=font_size
-        )
-        search_field.text_style = ft.TextStyle(
-            size=font_size
-        )
-
-        for btn in [save_btn, new_note, remove_note]:
-            btn.style = ft.ButtonStyle(
-                text_style=ft.TextStyle(
-                    size=font_size,
-                    font_family="Arial",
-                    weight=ft.FontWeight.BOLD,
-                )
-            )
-
-        page.update()
+    def change_font(e):
+        apply_text_style(e.control.value,notepad.text_style.size)
 
     def write_json():
         with open("notes.json", "w", encoding="utf-8") as f:
             json.dump(notes, f, ensure_ascii=False, indent=2)
 
-    def update_dict_indexes():
-        global notes
-        # Re-assigns keys as "0", "1", "2"... in order
-        notes = {str(i): value for i, value in enumerate(notes.values())}
-
     def load_note(index):
         title = visible_notes[index]
+        data = notes[title]
 
         title_field.value = notes[title]["title"]
         notepad.value = notes[title]["content"]
+        apply_text_style(
+            data.get("font", "Arial"),
+            int(data.get("font_size", 16))
+        )
+
+        choose_font.value = data.get("font", "Arial").lower()
+        font_slider.value = data.get("font_size", 16)
 
         update_word_count()
         page.update()
@@ -168,11 +169,21 @@ def main(page: ft.Page):
     def save_note(index):
         notes[index]["title"] = title_field.value or "Untitled"
         notes[index]["content"] = notepad.value or ""
+        notes[index]['font'] = notepad.text_style.font_family
+        notes[index]['font_size'] = notepad.text_style.size
 
         write_json()
         update_rail()
 
         page.run_task(show_saved)
+
+    def save_txt():
+        nonlocal current_note
+        info_box = ft.AlertDialog(title=ft.Text("Notice"), content=ft.Text("Saved!"))
+        file = open(notes[current_note]['title']+".txt",'w')
+        file.write(notes[current_note]['content'])
+        file.close()
+        page.show_dialog(info_box)
 
     def add_note(e):
         notes.update({str(last_key+1): ''})
@@ -235,7 +246,7 @@ def main(page: ft.Page):
     new_note = ft.Button("New note", icon=ft.Icons.NOTE_ADD, style=ft.ButtonStyle(
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
                          on_click=add_note)
-    remove_note = ft.Button("Remove current note", icon=ft.Icons.DELETE_ROUNDED, style=ft.ButtonStyle(
+    remove_note = ft.Button("Delete note", tooltip="Delete the current note",icon=ft.Icons.DELETE_ROUNDED, style=ft.ButtonStyle(
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
                          on_click=del_note)
     words_text = ft.Text("Word count: ", font_family="Arial",size=25,weight=ft.FontWeight.BOLD)
@@ -248,7 +259,6 @@ def main(page: ft.Page):
             color="#1E293B",
             size=15
         ),
-        on_change=search_notes,
     )
     search_field = ft.TextField(
         hint_text="Search notes",
@@ -278,6 +288,20 @@ def main(page: ft.Page):
         on_change=change_font_size,
     )
 
+    choose_font = ft.Dropdown(
+        value="arial",
+        options=[
+            ft.DropdownOption(key='arial', text="Arial"),
+            ft.DropdownOption(key='impact', text="Impact"),
+            ft.DropdownOption(key='sans_serif', text="Sans Serif"),
+        ],
+        on_select=change_font
+    )
+
+    save_as_txt = ft.Button("Save as txt", icon=ft.Icons.SAVE_AS,tooltip="Save the note as txt", style=ft.ButtonStyle(
+        text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
+                            on_click=save_txt)
+
     page.add(
         ft.Row(
             [
@@ -286,7 +310,7 @@ def main(page: ft.Page):
                 ft.Column(
                     [
                         ft.Container(
-                            content=ft.Row([save_btn,new_note,remove_note,search_field,font_slider]),
+                            content=ft.Column([ft.Row([new_note,remove_note,save_btn,save_as_txt]),ft.Row([search_field,choose_font,font_slider])]),
                             padding=10
                         ),
                         title_field,
