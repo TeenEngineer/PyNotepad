@@ -17,6 +17,25 @@ def main(page: ft.Page):
     last_key=0
     visible_notes = list(notes.keys())
 
+    save_task = None
+
+    async def auto_save():
+        await asyncio.sleep(1.5)
+
+        if current_note is None:
+            return
+
+        save_note(current_note)
+        await show_saved()
+
+    def schedule_auto_save(e):
+        nonlocal save_task
+
+        if save_task and not save_task.done():
+            save_task.cancel()
+
+        save_task = page.run_task(auto_save)
+
     def update_word_count():
         words_text.value = "Word count: "+str(len(notepad.value.split())) + " Character count: " + str(len(notepad.value)) + " Lines: "+str(len(notepad.value.splitlines()))
         page.update()
@@ -32,7 +51,10 @@ def main(page: ft.Page):
             color="#1E293B",
             size=15
         ),
-        on_change=update_word_count,
+        on_change=lambda e: (
+            update_word_count(),
+            schedule_auto_save(e)
+        )
     )
 
     content = ft.Container(
@@ -68,6 +90,11 @@ def main(page: ft.Page):
 
         choose_font.value = data.get("font", "Arial").lower()
         font_slider.value = data.get("font_size", 16)
+        pin.icon = (
+            ft.Icons.PUSH_PIN
+            if data.get("is_pinned", False)
+            else ft.Icons.PUSH_PIN_OUTLINED
+        )
         page.update()
 
     nav_rail = ft.NavigationRail(
@@ -99,16 +126,30 @@ def main(page: ft.Page):
         visible_notes.clear()
         nav_rail.destinations.clear()
 
-        for key, data in notes.items():
+        # Sort pinned notes first
+        sorted_notes = sorted(
+            notes.items(),
+            key=lambda item: not item[1].get("is_pinned", False)
+        )
+
+        for key, data in sorted_notes:
             visible_notes.append(key)
+
+            # Choose icon depending on pin status
+            icon = (
+                ft.Icons.PUSH_PIN
+                if data.get("is_pinned", False)
+                else ft.Icons.NOTE
+            )
 
             nav_rail.destinations.append(
                 ft.NavigationRailDestination(
-                    icon=ft.Icons.NOTE,
+                    icon=icon,
                     label=data["title"]
                 )
             )
-
+        if current_note in visible_notes:
+            nav_rail.selected_index = visible_notes.index(current_note)
         page.update()
 
     def search_notes(e):
@@ -149,12 +190,29 @@ def main(page: ft.Page):
         with open("notes.json", "w", encoding="utf-8") as f:
             json.dump(notes, f, ensure_ascii=False, indent=2)
 
+    def pin_note(e):
+        data = notes[current_note]
+
+        if not data.get('is_pinned',False):
+            notes[current_note]['is_pinned'] = True
+            e.control.icon=ft.Icons.PUSH_PIN
+        else:
+            notes[current_note]['is_pinned'] = False
+            e.control.icon = ft.Icons.PUSH_PIN_OUTLINED
+        update_rail()
+        write_json()
+
     def load_note(index):
+        nonlocal current_note
+
         title = visible_notes[index]
+        current_note = title
+
         data = notes[title]
 
-        title_field.value = notes[title]["title"]
-        notepad.value = notes[title]["content"]
+        title_field.value = data["title"]
+        notepad.value = data["content"]
+
         apply_text_style(
             data.get("font", "Arial"),
             int(data.get("font_size", 16))
@@ -162,6 +220,12 @@ def main(page: ft.Page):
 
         choose_font.value = data.get("font", "Arial").lower()
         font_slider.value = data.get("font_size", 16)
+
+        pin.icon = (
+            ft.Icons.PUSH_PIN
+            if data.get("is_pinned", False)
+            else ft.Icons.PUSH_PIN_OUTLINED
+        )
 
         update_word_count()
         page.update()
@@ -186,8 +250,29 @@ def main(page: ft.Page):
         page.show_dialog(info_box)
 
     def add_note(e):
-        notes.update({str(last_key+1): ''})
+        nonlocal last_key, current_note
+
+        last_key = max((int(key) for key in notes), default=-1) + 1
+
+        new_key = str(last_key)
+
+        notes[new_key] = {
+            "title": "Untitled",
+            "content": "",
+            "font": "Arial",
+            "font_size": 16,
+            "is_pinned": False
+        }
+
+        current_note = new_key
+
+        write_json()
         update_rail()
+
+        nav_rail.selected_index = visible_notes.index(new_key)
+        load_note(nav_rail.selected_index)
+
+        page.update()
 
     def del_note(e):
         nonlocal current_note
@@ -213,7 +298,6 @@ def main(page: ft.Page):
         page.update()
 
         notes.pop(str(current_note), None)
-        update_dict_indexes()
         write_json()
         update_rail()
 
@@ -259,6 +343,7 @@ def main(page: ft.Page):
             color="#1E293B",
             size=15
         ),
+        on_change=schedule_auto_save
     )
     search_field = ft.TextField(
         hint_text="Search notes",
@@ -294,6 +379,9 @@ def main(page: ft.Page):
             ft.DropdownOption(key='arial', text="Arial"),
             ft.DropdownOption(key='impact', text="Impact"),
             ft.DropdownOption(key='sans_serif', text="Sans Serif"),
+            ft.DropdownOption(key='calibri', text="Calibri"),
+            ft.DropdownOption(key='aptos', text="Aptos"),
+            ft.DropdownOption(key='times new roman', text="Times New Roman"),
         ],
         on_select=change_font
     )
@@ -301,6 +389,8 @@ def main(page: ft.Page):
     save_as_txt = ft.Button("Save as txt", icon=ft.Icons.SAVE_AS,tooltip="Save the note as txt", style=ft.ButtonStyle(
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
                             on_click=save_txt)
+
+    pin = ft.IconButton(icon=ft.Icons.PUSH_PIN_OUTLINED,on_click=pin_note)
 
     page.add(
         ft.Row(
@@ -310,7 +400,7 @@ def main(page: ft.Page):
                 ft.Column(
                     [
                         ft.Container(
-                            content=ft.Column([ft.Row([new_note,remove_note,save_btn,save_as_txt]),ft.Row([search_field,choose_font,font_slider])]),
+                            content=ft.Column([ft.Row([pin,new_note,remove_note,save_btn,save_as_txt]),ft.Row([search_field,choose_font,font_slider])]),
                             padding=10
                         ),
                         title_field,
@@ -328,9 +418,14 @@ def main(page: ft.Page):
         )
     )
     update_rail()
-    load_note(0)
     update_word_count()
+
+    if visible_notes:
+        nav_rail.selected_index = 0
+        load_note(0)
+    else:
+        current_note = None
+
     page.update()
-print(notes)
-print(len(notes))
+    page.update()
 ft.run(main)
