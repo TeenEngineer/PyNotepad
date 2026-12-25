@@ -1,5 +1,8 @@
 import flet as ft
 import json, os, asyncio
+from pathlib import Path
+
+ICON_PATH = Path(__file__).parent / "icon.ico"
 
 if not os.path.exists("notes.json"):
     with open("notes.json", "w", encoding="utf-8") as file:
@@ -18,6 +21,11 @@ def main(page: ft.Page):
     visible_notes = list(notes.keys())
 
     save_task = None
+
+    page.window.width=1200
+    page.window.height=700
+    page.title = "PyNotepad"
+    page.window.icon = str(ICON_PATH.resolve())
 
     async def auto_save():
         await asyncio.sleep(1.5)
@@ -190,17 +198,18 @@ def main(page: ft.Page):
         with open("notes.json", "w", encoding="utf-8") as f:
             json.dump(notes, f, ensure_ascii=False, indent=2)
 
-    def pin_note(e):
+    def pin_note(e=None):
         data = notes[current_note]
 
         if not data.get('is_pinned',False):
             notes[current_note]['is_pinned'] = True
-            e.control.icon=ft.Icons.PUSH_PIN
+            pin.icon=ft.Icons.PUSH_PIN
         else:
             notes[current_note]['is_pinned'] = False
-            e.control.icon = ft.Icons.PUSH_PIN_OUTLINED
+            pin.icon = ft.Icons.PUSH_PIN_OUTLINED
         update_rail()
         write_json()
+        page.update()
 
     def load_note(index):
         nonlocal current_note
@@ -249,7 +258,7 @@ def main(page: ft.Page):
         file.close()
         page.show_dialog(info_box)
 
-    def add_note(e):
+    def add_note():
         nonlocal last_key, current_note
 
         last_key = max((int(key) for key in notes), default=-1) + 1
@@ -280,40 +289,35 @@ def main(page: ft.Page):
         if current_note not in notes:
             return
 
-        notes.pop(current_note)
+        del notes[current_note]
 
         write_json()
         update_rail()
 
-        if notes:
-            current_note = next(iter(notes))
+        if visible_notes:
             nav_rail.selected_index = 0
             load_note(0)
         else:
             current_note = None
             nav_rail.selected_index = None
+            title_field.value = ""
             notepad.value = ""
             update_word_count()
 
         page.update()
 
-        notes.pop(str(current_note), None)
-        write_json()
-        update_rail()
-
-        # Load the previous/first note, or clear the editor if none are left
-        if notes:
-            current_note = min(current_note, len(notes) - 1)
-            nav_rail.selected_index = current_note
-            load_note(current_note)
-        else:
-            current_note = 0
-            notepad.value = ""
-            page.update()
-
     def on_keyboard(e: ft.KeyboardEvent):
         if e.ctrl and e.key.lower()=="s":
             save_note(current_note)
+        elif e.ctrl and e.key.lower()=="n":
+            add_note()
+        elif e.ctrl and e.key.lower()=="f":
+            page.run_task(search_field.focus)
+        elif e.ctrl and e.key.lower()=="p":
+            pin_note()
+        elif e.key == "Delete" and e.control and e.shift:
+            if current_note is not None:
+                del_note(e)
 
     page.on_keyboard_event = on_keyboard
 
@@ -356,13 +360,14 @@ def main(page: ft.Page):
         ),
         on_change=search_notes,
     )
-    saved_text=ft.Text(
-        "Saved!",
-        font_family="Arial",
-        size=25,
-        weight=ft.FontWeight.BOLD,
-        visible=False
-    )
+    #saved_text=ft.Text(
+    #    "Saved!",
+    #    font_family="Arial",
+    #    size=25,
+    #    weight=ft.FontWeight.BOLD,
+    #   visible=False
+    #)
+    saved_text=ft.Icon(ft.Icons.SAVE_OUTLINED,visible=False)
 
     font_slider = ft.Slider(
         min=8,
@@ -370,7 +375,7 @@ def main(page: ft.Page):
         divisions=12,
         value=16,
         label="{value}",
-        on_change=change_font_size,
+        on_change=lambda e: (change_font_size(e),schedule_auto_save(e))
     )
 
     choose_font = ft.Dropdown(
@@ -382,8 +387,9 @@ def main(page: ft.Page):
             ft.DropdownOption(key='calibri', text="Calibri"),
             ft.DropdownOption(key='aptos', text="Aptos"),
             ft.DropdownOption(key='times new roman', text="Times New Roman"),
+            ft.DropdownOption(key='roboto', text="Roboto"),
         ],
-        on_select=change_font
+        on_select=lambda e: (change_font(e),schedule_auto_save(e)),
     )
 
     save_as_txt = ft.Button("Save as txt", icon=ft.Icons.SAVE_AS,tooltip="Save the note as txt", style=ft.ButtonStyle(
@@ -405,8 +411,7 @@ def main(page: ft.Page):
                         ),
                         title_field,
                         content,
-                        words_text,
-                        saved_text,
+                        ft.Row([words_text,saved_text,]),
                     ],
                     spacing=5,
                     expand=True,
