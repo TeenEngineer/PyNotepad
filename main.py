@@ -4,15 +4,17 @@ from pathlib import Path
 
 ICON_PATH = Path(__file__).parent / "icon.ico"
 
-if not os.path.exists("notes.json"):
-    with open("notes.json", "w", encoding="utf-8") as file:
-        json.dump({}, file)
+APP_DIR = Path(__file__).parent
+ICON_PATH = APP_DIR / "icon.ico"
+NOTES_PATH = APP_DIR / "notes.json"
 
-with open("notes.json", "r", encoding="utf-8") as file:
-    try:
-        notes = json.load(file)
-    except json.JSONDecodeError:
-        notes = {}
+if not NOTES_PATH.exists():
+    NOTES_PATH.write_text("{}", encoding="utf-8")
+
+try:
+    notes = json.loads(NOTES_PATH.read_text(encoding="utf-8"))
+except (json.JSONDecodeError, OSError):
+    notes = {}
 
 def main(page: ft.Page):
     global notes
@@ -27,13 +29,13 @@ def main(page: ft.Page):
     page.title = "PyNotepad"
     page.window.icon = str(ICON_PATH.resolve())
 
-    async def auto_save():
+    async def auto_save(note_id):
         await asyncio.sleep(1.5)
 
-        if current_note is None:
+        if note_id is None or current_note != note_id:
             return
 
-        save_note(current_note)
+        save_note(note_id)
         await show_saved()
 
     def schedule_auto_save(e):
@@ -42,10 +44,18 @@ def main(page: ft.Page):
         if save_task and not save_task.done():
             save_task.cancel()
 
-        save_task = page.run_task(auto_save)
+        note_id = current_note
+
+        save_task = page.run_task(auto_save, note_id)
 
     def update_word_count():
-        words_text.value = "Word count: "+str(len(notepad.value.split())) + " Character count: " + str(len(notepad.value)) + " Lines: "+str(len(notepad.value.splitlines()))
+        text = notepad.value or ""
+
+        words_text.value = (
+            f"Word count: {len(text.split())} "
+            f"Character count: {len(text)} "
+            f"Lines: {len(text.splitlines())}"
+        )
         page.update()
 
     notepad = ft.TextField(
@@ -82,15 +92,33 @@ def main(page: ft.Page):
         page.update()
 
     def change_note(e):
-        nonlocal current_note
+        nonlocal current_note, save_task
 
         selected = e.control.selected_index
-        current_note = visible_notes[selected]
+
+        if selected is None or selected >= len(visible_notes):
+            return
+
+        next_note = visible_notes[selected]
+
+        if save_task and not save_task.done():
+            save_task.cancel()
+
+        if current_note is not None and current_note in notes:
+            notes[current_note]["title"] = title_field.value or "Untitled"
+            notes[current_note]["content"] = notepad.value or ""
+            notes[current_note]["font"] = notepad.text_style.font_family
+            notes[current_note]["font_size"] = notepad.text_style.size
+
+            write_json()
+
+        current_note = next_note
 
         data = notes[current_note]
 
-        title_field.value = notes[current_note]["title"]
-        notepad.value = notes[current_note]["content"]
+        title_field.value = data.get("title", "Untitled")
+        notepad.value = data.get("content", "")
+
         apply_text_style(
             data.get("font", "Arial"),
             int(data.get("font_size", 16))
@@ -98,11 +126,14 @@ def main(page: ft.Page):
 
         choose_font.value = data.get("font", "Arial").lower()
         font_slider.value = data.get("font_size", 16)
+
         pin.icon = (
             ft.Icons.PUSH_PIN
             if data.get("is_pinned", False)
             else ft.Icons.PUSH_PIN_OUTLINED
         )
+
+        update_word_count()
         page.update()
 
     nav_rail = ft.NavigationRail(
@@ -134,16 +165,22 @@ def main(page: ft.Page):
         visible_notes.clear()
         nav_rail.destinations.clear()
 
-        # Sort pinned notes first
+        query = (search_field.value or "").lower().strip()
+
         sorted_notes = sorted(
             notes.items(),
             key=lambda item: not item[1].get("is_pinned", False)
         )
 
         for key, data in sorted_notes:
+            title = data.get("title", "Untitled")
+            content = data.get("content", "")
+
+            if query and query not in title.lower() and query not in content.lower():
+                continue
+
             visible_notes.append(key)
 
-            # Choose icon depending on pin status
             icon = (
                 ft.Icons.PUSH_PIN
                 if data.get("is_pinned", False)
@@ -153,40 +190,19 @@ def main(page: ft.Page):
             nav_rail.destinations.append(
                 ft.NavigationRailDestination(
                     icon=icon,
-                    label=data["title"]
+                    label=title
                 )
             )
+
         if current_note in visible_notes:
             nav_rail.selected_index = visible_notes.index(current_note)
+        else:
+            nav_rail.selected_index = None
+
         page.update()
 
     def search_notes(e):
-        query = search_field.value.lower().strip()
-
-        visible_notes.clear()
-        nav_rail.destinations.clear()
-
-        for key, data in notes.items():
-
-            title = data["title"]
-            content = data["content"]
-
-            if query in title.lower() or query in content.lower():
-                visible_notes.append(key)
-
-                preview = content[:15] + (
-                    "..." if len(content) > 15 else ""
-                )
-
-                nav_rail.destinations.append(
-                    ft.NavigationRailDestination(
-                        icon=ft.Icons.NOTE,
-                        label=title,
-                    )
-                )
-
-        nav_rail.selected_index = None
-        page.update()
+        update_rail()
 
     def change_font_size(e):
         apply_text_style(notepad.text_style.font_family,e.control.value)
@@ -195,21 +211,29 @@ def main(page: ft.Page):
         apply_text_style(e.control.value,notepad.text_style.size)
 
     def write_json():
-        with open("notes.json", "w", encoding="utf-8") as f:
+        temp_path = NOTES_PATH.with_suffix(".tmp")
+
+        with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(notes, f, ensure_ascii=False, indent=2)
 
+        os.replace(temp_path, NOTES_PATH)
+
     def pin_note(e=None):
+        if current_note is None or current_note not in notes:
+            return
+
         data = notes[current_note]
 
-        if not data.get('is_pinned',False):
-            notes[current_note]['is_pinned'] = True
-            pin.icon=ft.Icons.PUSH_PIN
-        else:
-            notes[current_note]['is_pinned'] = False
-            pin.icon = ft.Icons.PUSH_PIN_OUTLINED
-        update_rail()
+        data["is_pinned"] = not data.get("is_pinned", False)
+
+        pin.icon = (
+            ft.Icons.PUSH_PIN
+            if data["is_pinned"]
+            else ft.Icons.PUSH_PIN_OUTLINED
+        )
+
         write_json()
-        page.update()
+        update_rail()
 
     def load_note(index):
         nonlocal current_note
@@ -240,6 +264,8 @@ def main(page: ft.Page):
         page.update()
 
     def save_note(index):
+        if index is None or index not in notes:
+            return
         notes[index]["title"] = title_field.value or "Untitled"
         notes[index]["content"] = notepad.value or ""
         notes[index]['font'] = notepad.text_style.font_family
@@ -248,20 +274,70 @@ def main(page: ft.Page):
         write_json()
         update_rail()
 
-        page.run_task(show_saved)
-
     def save_txt():
-        nonlocal current_note
-        info_box = ft.AlertDialog(title=ft.Text("Notice"), content=ft.Text("Saved!"))
-        file = open(notes[current_note]['title']+".txt",'w')
-        file.write(notes[current_note]['content'])
-        file.close()
+        if current_note is None or current_note not in notes:
+            return
+
+        save_note(current_note)
+
+        title = notes[current_note]["title"]
+
+        invalid = '<>:"/\\|?*'
+
+        filename = "".join(
+            "_" if char in invalid else char
+            for char in title
+        ).strip().rstrip(" .")
+
+        filename = filename or "Untitled"
+
+        reserved = {
+            "CON", "PRN", "AUX", "NUL",
+            *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10))
+        }
+
+        if filename.upper() in reserved:
+            filename = "_" + filename
+
+        export_path = APP_DIR / f"{filename}.txt"
+
+        export_path.write_text(
+            notes[current_note]["content"],
+            encoding="utf-8"
+        )
+
+        info_box = ft.AlertDialog(
+            title=ft.Text("Notice"),
+            content=ft.Text(f"Saved to:\n{export_path}")
+        )
+
         page.show_dialog(info_box)
 
     def add_note():
-        nonlocal last_key, current_note
+        nonlocal last_key, current_note, save_task
 
-        last_key = max((int(key) for key in notes), default=-1) + 1
+        # Cancel pending autosave.
+        if save_task and not save_task.done():
+            save_task.cancel()
+
+        # Save the current note before switching.
+        if current_note is not None and current_note in notes:
+            notes[current_note]["title"] = title_field.value or "Untitled"
+            notes[current_note]["content"] = notepad.value or ""
+            notes[current_note]["font"] = notepad.text_style.font_family
+            notes[current_note]["font_size"] = notepad.text_style.size
+
+        numeric_keys = [
+            int(key)
+            for key in notes
+            if str(key).isdigit()
+        ]
+
+        last_key = max(numeric_keys, default=-1) + 1
+
+        while str(last_key) in notes:
+            last_key += 1
 
         new_key = str(last_key)
 
@@ -276,12 +352,14 @@ def main(page: ft.Page):
         current_note = new_key
 
         write_json()
+
+        search_field.value = ""
+
         update_rail()
 
         nav_rail.selected_index = visible_notes.index(new_key)
-        load_note(nav_rail.selected_index)
 
-        page.update()
+        load_note(nav_rail.selected_index)
 
     def del_note(e):
         nonlocal current_note
@@ -307,18 +385,23 @@ def main(page: ft.Page):
         page.update()
 
     def on_keyboard(e: ft.KeyboardEvent):
-        if e.ctrl and e.key.lower()=="s":
-            save_note(current_note)
-        elif e.ctrl and e.key.lower()=="n":
+        if e.ctrl and e.key.lower() == "s":
+            if save_note(current_note):
+                page.run_task(show_saved)
+
+        elif e.ctrl and e.key.lower() == "n":
             add_note()
-        elif e.ctrl and e.key.lower()=="f":
+
+        elif e.ctrl and e.key.lower() == "f":
             page.run_task(search_field.focus)
-        elif e.ctrl and e.key.lower()=="p":
-            pin_note()
+
+        elif e.ctrl and e.key.lower() == "p":
+            if current_note is not None:
+                pin_note()
+
         elif e.key == "Delete" and e.control and e.shift:
             if current_note is not None:
                 del_note(e)
-
     page.on_keyboard_event = on_keyboard
 
     async def show_saved():
@@ -330,7 +413,7 @@ def main(page: ft.Page):
         saved_text.visible=False
         page.update()
 
-    save_btn = ft.Button("Save",icon= ft.Icons.SAVE,style=ft.ButtonStyle(text_style=ft.TextStyle(size=20,font_family="Arial",weight=ft.FontWeight.BOLD)), on_click=lambda e: save_note(current_note))
+    save_btn = ft.Button("Save",icon= ft.Icons.SAVE,style=ft.ButtonStyle(text_style=ft.TextStyle(size=20,font_family="Arial",weight=ft.FontWeight.BOLD)), on_click=lambda e: (save_note(current_note) and page.run_task(show_saved)))
     new_note = ft.Button("New note", icon=ft.Icons.NOTE_ADD, style=ft.ButtonStyle(
         text_style=ft.TextStyle(size=20, font_family="Arial", weight=ft.FontWeight.BOLD)),
                          on_click=add_note)
@@ -431,6 +514,5 @@ def main(page: ft.Page):
     else:
         current_note = None
 
-    page.update()
     page.update()
 ft.run(main)
