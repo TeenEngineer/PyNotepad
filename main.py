@@ -1,10 +1,13 @@
 import flet as ft
 import json, os, asyncio
 from pathlib import Path
+import sys
 
-ICON_PATH = Path(__file__).parent / "icon.ico"
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(sys.executable).parent
+else:
+    APP_DIR = Path(__file__).parent
 
-APP_DIR = Path(__file__).parent
 ICON_PATH = APP_DIR / "icon.ico"
 NOTES_PATH = APP_DIR / "notes.json"
 
